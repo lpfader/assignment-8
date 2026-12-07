@@ -12,7 +12,7 @@ export async  function setupMessaging () {
     const conn = await new Promise<amqp.Connection>(async (resolve, reject) => {
         for (let i = 0; i < 10; i++) {
             try {
-                let result = await amqp.connect("amqp://rabbitmq");
+                let result = await amqp.connect(process.env.RABBITMQ_URL ?? "amqp://rabbitmq");
                 return resolve(result);
             } catch (e) {
                 await timers.setTimeout(1000);
