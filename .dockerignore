@@ -1,0 +1,11 @@
+**/node_modules
+**/build
+**/client
+**/coverage
+**/*.tsbuildinfo
+**/Dockerfile
+.git
+.github
+.devcontainer
+*.docker-compose.yaml
+docker-compose.yaml
