@@ -1,0 +1,72 @@
+# Runs the published images from the GitHub Container Registry. Needs no other files from the repository.
+#   docker compose -f production.docker-compose.yaml up
+# Use a release's images instead of the latest main build with:
+#   TAG=1.0.0 docker compose -f production.docker-compose.yaml up
+services:
+  nginx:
+    depends_on:
+      - books
+      - orders
+      - warehouse
+      - docs
+      - front-end
+    image: ghcr.io/lpfader/assignment-8/nginx:${TAG:-main}
+    ports:
+      - 8080:80
+
+  front-end:
+    image: ghcr.io/lpfader/assignment-8/front-end:${TAG:-main}
+
+  books:
+    depends_on:
+      mongo-books:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    image: ghcr.io/lpfader/assignment-8/books:${TAG:-main}
+    environment:
+      MONGO_URI: mongodb://mongo-books
+      RABBITMQ_URL: amqp://rabbitmq
+
+  orders:
+    depends_on:
+      mongo-order:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    image: ghcr.io/lpfader/assignment-8/orders:${TAG:-main}
+    environment:
+      MONGO_URI: mongodb://mongo-order
+      RABBITMQ_URL: amqp://rabbitmq
+
+  warehouse:
+    depends_on:
+      mongo-warehouse:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    image: ghcr.io/lpfader/assignment-8/warehouse:${TAG:-main}
+    environment:
+      MONGO_URI: mongodb://mongo-warehouse
+      RABBITMQ_URL: amqp://rabbitmq
+
+  docs:
+    image: ghcr.io/lpfader/assignment-8/docs:${TAG:-main}
+
+  mongo-books:
+    image: mongo:latest
+  mongo-warehouse:
+    image: mongo:latest
+  mongo-order:
+    image: mongo:latest
+
+  rabbitmq:
+    image: rabbitmq:management-alpine
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 5s
+      timeout: 10s
+      retries: 12
