@@ -1,0 +1,82 @@
+# Builds every service from its Dockerfile instead of mounting the repo into a plain node image.
+# Run from the repository root:  docker compose -f build.docker-compose.yaml up --build
+services:
+  nginx:
+    depends_on:
+      - books
+      - orders
+      - warehouse
+      - docs
+      - front-end
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    ports:
+      - 8080:80
+
+  front-end:
+    build:
+      context: .
+      dockerfile: front-end/Dockerfile
+
+  books:
+    depends_on:
+      mongo-books:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: books/Dockerfile
+    environment:
+      MONGO_URI: mongodb://mongo-books
+      RABBITMQ_URL: amqp://rabbitmq
+
+  orders:
+    depends_on:
+      mongo-order:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: orders/Dockerfile
+    environment:
+      MONGO_URI: mongodb://mongo-order
+      RABBITMQ_URL: amqp://rabbitmq
+
+  warehouse:
+    depends_on:
+      mongo-warehouse:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: warehouse/Dockerfile
+    environment:
+      MONGO_URI: mongodb://mongo-warehouse
+      RABBITMQ_URL: amqp://rabbitmq
+
+  docs:
+    build:
+      context: .
+      dockerfile: docs/Dockerfile
+
+  mongo-books:
+    image: mongo:latest
+  mongo-warehouse:
+    image: mongo:latest
+  mongo-order:
+    image: mongo:latest
+
+  rabbitmq:
+    image: rabbitmq:management-alpine
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 5s
+      timeout: 10s
+      retries: 12
