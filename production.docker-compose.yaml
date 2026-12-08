@@ -66,7 +66,9 @@ services:
   rabbitmq:
     image: rabbitmq:management-alpine
     healthcheck:
-      test: rabbitmq-diagnostics -q ping
+      # Run the check as the rabbitmq user: run as root, it can create a root-owned
+      # .erlang.cookie before the server starts, and the server then fails with eacces.
+      test: su-exec rabbitmq rabbitmq-diagnostics -q ping
       interval: 5s
       timeout: 10s
       retries: 12

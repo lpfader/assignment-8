@@ -1,114 +1,103 @@
 # McMasterful Books: Assignment 8
 
-Assignment 8 packages each service as a Docker image, publishes the images to GitHub's container registry, and runs the site from the published images.
+## File map
 
-The changes below are listed in the order to commit them. Each step works on its own, and the files for each step are listed so you can add them separately (`git add <files>`). Nothing has been committed yet.
+```text
+.
+├── books/                          # Books service (catalog API, Mongo/RabbitMQ, Dockerfile)
+├── orders/                         # Orders service (orders API, Mongo/RabbitMQ, Dockerfile)
+├── warehouse/                      # Warehouse service (shelf inventory API, Mongo/RabbitMQ, Dockerfile)
+├── docs/                           # Swagger / OpenAPI docs service (Dockerfile)
+├── front-end/                      # Front-end Dockerfile (copies adapter/ into UI image)
+├── adapter/                        # TypeScript adapter used by the front-end
+├── nginx/                          # Reverse proxy Dockerfile
+├── nginx.conf                      # Nginx routing rules (routes /, /docs, and /api/*)
+├── docker-compose.yaml             # Dev compose setup (mounts local source folders)
+├── build.docker-compose.yaml       # Builds and runs all 6 service Dockerfiles locally
+├── production.docker-compose.yaml  # Runs published images from ghcr.io
+├── documented_types.ts             # Shared TypeScript types across services
+├── package.json                    # Root npm workspace scripts and devDependencies
+├── .github/workflows/              # ci.yml and publish.yml workflows
+└── mcmasteful-book-list.txt        # Example JSON list of books
+```
 
-## Step 1: Read connection settings from environment variables
+## The big idea
 
-**Why:** an image is built once and run in many places, so hostnames can't be hard-coded. Every setting falls back to its old value, so nothing changes when the variables aren't set.
+Each part of the website is packed into a **Docker image**. 
 
-| File | Before | After |
-| --- | --- | --- |
-| `books/src/database_access.ts` | `(global as any).MONGO_URI as string ?? 'mongodb://mongo-books'` | `(global as any).MONGO_URI as string ?? process.env.MONGO_URI ?? 'mongodb://mongo-books'` |
-| `orders/src/database_access.ts` | same, with `mongodb://mongo-order` | adds `process.env.MONGO_URI` the same way |
-| `warehouse/src/database_access.ts` | same, with `mongodb://mongo-warehouse` | adds `process.env.MONGO_URI` the same way |
-| `books/src/messaging.ts`, `orders/src/messaging.ts`, `warehouse/src/messaging.ts` | `amqp.connect("amqp://rabbitmq")` | `amqp.connect(process.env.RABBITMQ_URL ?? "amqp://rabbitmq")` |
-| `books/index.ts`, `orders/index.ts`, `warehouse/index.ts`, `docs/index.ts` | `server(3000)` | `server(Number(process.env.PORT ?? 3000))` |
+GitHub builds these boxes automatically and stores them online, so anyone can download and run them.
 
-In the three `database_access.ts` files, the comment above `uri` was also reworded to describe the new order. The test-only global `MONGO_URI` is still checked first, so the tests keep using their in-memory database.
+## The parts of the website
 
-Files: the 10 files in the table.
+The website is made of six parts, and each one now has its own box:
 
-## Step 2: Bring the lockfiles up to date
+- **books**: keeps the list of books
+- **orders**: keeps track of orders
+- **warehouse**: keeps track of how many books are on each shelf
+- **docs**: a page describing how to talk to books, orders and warehouse
+- **front-end**: the website you see in your browser (with your `adapter` code)
+- **nginx**: the "front door" that sends each visitor to the right part
 
-**Why:** `amqplib` and `@types/amqplib` were added to each `package.json` without updating the lockfiles. The root lockfile was also missing the `docs` workspace. The Dockerfiles use `npm ci`, which refuses to install when `package.json` and the lockfile disagree. CI didn't catch this because it runs `npm install`.
+## What was changed, step by step
 
-**What changed:** entries were only added; no existing package version changed. The additions are `amqplib` 0.10.9, `@types/amqplib` 0.10.4 and their small dependencies (`buffer-more-ints`, `url-parse`, `querystringify`, `requires-port`), plus the `docs` workspace in the root lockfile. They were generated with `npm install --package-lock-only` on Node 22, the version the images use.
+### Step 1: Settings can be changed from outside
 
-Files: `package-lock.json`, `books/package-lock.json`, `orders/package-lock.json`, `warehouse/package-lock.json`, `docs/package-lock.json`.
+Before, the address of each database and of the message system (RabbitMQ) was typed straight into the code. Now the code first checks for a setting passed in when the box starts, and only uses the old address if there isn't one. This lets the same box work anywhere.
 
-## Step 3: Dockerfiles
+Changed: `index.ts`, `src/database_access.ts` and `src/messaging.ts` in each part.
 
-All Dockerfiles are built from the repository root (`docker build -f books/Dockerfile .`). The APIs import `../../documented_types.ts`, so the image keeps the repository's folder layout: `/app/books` next to `/app/documented_types.ts`.
+### Step 2: Edited the package lists
 
-**`books/Dockerfile`, `orders/Dockerfile`, `warehouse/Dockerfile`** (identical apart from the service name) have two stages:
+There's `package-lock.json` files in the src, books, orders, warehouse and docs folders. Packing a box uses the list exactly as written, so it failed until the missing items were added.
 
-1. **Build stage** (`node:22-alpine`): installs every package with `npm ci`, copies the source, and runs `npx tsoa spec-and-routes` to generate `build/routes.ts` and `build/swagger.json`. `MONGOMS_DISABLE_POSTINSTALL=1` stops the test-only MongoDB download.
-2. **Runtime stage** (`node:22-alpine`): installs `tsx` globally, installs only production packages (`npm ci --omit=dev`), copies the source and the generated `build/` folder from stage 1, and runs `tsx index.ts` as the unprivileged `node` user on port 3000. Default `MONGO_URI`, `RABBITMQ_URL` and `PORT` values are set with `ENV`. The finished image is about 358 MB.
+Ampqlib had to be added to the lockfiles. Was in pakacg but not added and also needed to create docs file.
 
-**`docs/Dockerfile`:** the build stage installs the three APIs' packages and runs `tsoa spec` with the root `tsoa.json`, producing one combined spec for all three APIs. The runtime stage copies that spec in as `docs/swagger.json` (replacing the committed copy inside the image), so the image no longer needs a `build/` folder on your machine.
+### Step 3: Packing instructions for each box
 
-**`front-end/Dockerfile`:** starts from the course's `mcmasterful-books-docker:main` image and copies `adapter/` to `/source/adapter`, which that image loads when it starts.
+For books, orders and warehouse, packing happens in two rounds:
 
-**`nginx/Dockerfile`:** copies `nginx.conf` into `nginx:alpine`. The assignment doesn't ask for this one. It means `production.docker-compose.yaml` works on its own when copied out of the repository, without needing `nginx.conf` beside it.
+1. Get all the tools and generate some files the part needs.
+2. Start a fresh, smaller box and put in only what is needed to run. The tools from round 1 are left behind.
 
-**`.dockerignore`:** keeps `node_modules`, `build`, `client`, coverage, `.git`, `.github`, `.devcontainer` and the compose files out of the build context. This speeds up builds and stops your local `node_modules` from overwriting the ones installed in the image.
+### Step 4: Run the boxes alone
 
-Files: `books/Dockerfile`, `orders/Dockerfile`, `warehouse/Dockerfile`, `docs/Dockerfile`, `front-end/Dockerfile`, `nginx/Dockerfile`, `.dockerignore`.
-
-## Step 4: Compose file that builds from the Dockerfiles
-
-**`build.docker-compose.yaml`** is a copy of `docker-compose.yaml` that uses `build:` sections instead of mounting folders into `node:22`. Run it with:
+`build.docker-compose.yaml` packs all six boxes and starts them together, along with the databases and RabbitMQ. To run:
 
 ```sh
 docker compose -f build.docker-compose.yaml up --build
 ```
 
-Differences from `docker-compose.yaml`:
+Then open http://localhost:8080.
 
-- Each service builds from its Dockerfile, and no folders are mounted.
-- Each API sets `MONGO_URI` and `RABBITMQ_URL` explicitly under `environment:`.
-- **RabbitMQ healthcheck:** books and orders were exiting with "Couldn't connect in time" because RabbitMQ takes longer to start than their 10 one-second retries allow. RabbitMQ now has a healthcheck (`rabbitmq-diagnostics -q ping`), and the APIs wait for it with `condition: service_healthy`. They also have `restart: unless-stopped`. The original `docker-compose.yaml` still has this problem and was left unchanged.
-- nginx also waits for `docs`.
+One fix was needed here. books and orders were giving up because RabbitMQ was slow to start. Now they wait until RabbitMQ is ready, and they restart if they stop.
 
-Files: `build.docker-compose.yaml`.
+### Step 5: GitHub builds the boxes automatically
 
-## Step 5: Publish workflow
+`.github/workflows/publish.yml` tells GitHub to pack all six boxes every time you push code, and store them online at `ghcr.io/lpfader/assignment-8`.
 
-**`.github/workflows/publish.yml`** runs on every push and whenever a release is published. It builds the six images in parallel (`books`, `orders`, `warehouse`, `docs`, `front-end`, `nginx`) and pushes each to `ghcr.io/lpfader/assignment-8/<service>`, signing in with the built-in `GITHUB_TOKEN` (`packages: write` permission).
+Each box gets labels (called **tags**) so you can pick which version to use:
 
-| When | Tags added |
-| --- | --- |
-| Every push | the branch name (e.g. `main`) and `sha-<short commit id>` |
-| Push to `main` | `latest` |
-| Release `v1.2.3` | `1.2.3`, `1.2` and `v1.2.3` |
+- the branch name, e.g. `main`
+- a short code for the exact commit, e.g. `sha-7b5527a`
+- `latest`, for the newest version on `main`
+- when you publish a release such as `v1.0.0`, also `1.0.0`, `1.0` and `v1.0.0`
 
-It uses GitHub's build cache, so later builds are faster. The existing `ci.yml` is unchanged.
+### Step 6: Run the boxes stored online
 
-Files: `.github/workflows/publish.yml`.
-
-## Step 6: Production compose file
-
-**`production.docker-compose.yaml`** is the same as `build.docker-compose.yaml`, except each service uses a published `image:` instead of `build:`. It needs no other files from the repository.
+`production.docker-compose.yaml` is like the file from step 4, but it downloads the finished boxes from GitHub instead of packing them. You can copy this one file to any computer with Docker and run:
 
 ```sh
-docker compose -f production.docker-compose.yaml up              # latest main images
-TAG=1.0.0 docker compose -f production.docker-compose.yaml up    # a release's images
+docker compose -f production.docker-compose.yaml up
 ```
 
-Images on GitHub's registry start out private. Before running this, either make the six packages public in each package's settings on GitHub, or run `docker login ghcr.io`.
+To run a specific release instead of the newest `main`:
 
-Files: `production.docker-compose.yaml`.
+```sh
+TAG=1.0.0 docker compose -f production.docker-compose.yaml up
+```
 
-## Step 7: This README
+Boxes stored on GitHub start out private. First, either make the six packages public in their settings on GitHub, or sign in with `docker login ghcr.io`.
 
-Replaces the course template's two-line README.
+## Not gonna lie, Claude found a bug apparently
 
-Files: `README.md`.
-
-## How it was tested
-
-`build.docker-compose.yaml` was built and run locally. Through nginx on http://localhost:8080:
-
-- the website and `/docs` returned 200, and the docs listed the routes of all three APIs
-- a book was created and listed
-- 5 copies were put on a shelf
-- an order for 2 copies was placed and fulfilled (201)
-- the fulfilment message went from orders through RabbitMQ to the warehouse
-
-The three APIs type-check with no errors in the changed files. The publish workflow and `production.docker-compose.yaml` have not been run yet, because they need the commits pushed to GitHub.
-
-## Known issue (not changed)
-
-`warehouse/src/remove_from_shelf.ts` saves `numberOfBooks` (the number removed) instead of `newCopiesOnShelf` (the number left). In the test above, 5 copies minus 2 left 2 on the shelf instead of 3. This bug was already there and is outside this assignment, so it was left alone.
+When an order is completed, the warehouse saves the wrong number of books on the shelf. With 5 books on a shelf and 2 taken off, it says 2 are left instead of 3. This bug isn't part of this assignment, so it hasn't been fixed. It's in `warehouse/src/remove_from_shelf.ts`.
