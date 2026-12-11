@@ -1,27 +1,6 @@
 # McMasterful Books: Assignment 8
 
-## File map
-
-```text
-.
-├── books/                          # Books service (catalog API, Mongo/RabbitMQ, Dockerfile)
-├── orders/                         # Orders service (orders API, Mongo/RabbitMQ, Dockerfile)
-├── warehouse/                      # Warehouse service (shelf inventory API, Mongo/RabbitMQ, Dockerfile)
-├── docs/                           # Swagger / OpenAPI docs service (Dockerfile)
-├── front-end/                      # Front-end Dockerfile (copies adapter/ into UI image)
-├── adapter/                        # TypeScript adapter used by the front-end
-├── nginx/                          # Reverse proxy Dockerfile
-├── nginx.conf                      # Nginx routing rules (routes /, /docs, and /api/*)
-├── docker-compose.yaml             # Dev compose setup (mounts local source folders)
-├── build.docker-compose.yaml       # Builds and runs all 6 service Dockerfiles locally
-├── production.docker-compose.yaml  # Runs published images from ghcr.io
-├── documented_types.ts             # Shared TypeScript types across services
-├── package.json                    # Root npm workspace scripts and devDependencies
-├── .github/workflows/              # ci.yml and publish.yml workflows
-└── mcmasteful-book-list.txt        # Example JSON list of books
-```
-
-## The big idea
+## The idea
 
 Each part of the website is packed into a **Docker image**. 
 
@@ -37,8 +16,6 @@ The website is made of six parts, and each one now has its own box:
 - **docs**: a page describing how to talk to books, orders and warehouse
 - **front-end**: the website you see in your browser (with your `adapter` code)
 - **nginx**: the "front door" that sends each visitor to the right part
-
-## What was changed, step by step
 
 ### Step 1: Settings can be changed from outside
 
